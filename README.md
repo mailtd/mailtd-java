@@ -15,7 +15,7 @@
 Receive email in a password-protected mailbox or give each integration test its own private inbox.
 Version 3 uses the JDK HTTP client and Jackson to access the [Mail.td HTTP API v2](https://mail.td/api/v2/docs).
 
-[Installation](#installation) · [Private inboxes](#private-inboxes) · [Personal mailboxes](#personal-mailboxes) · [Live messages](#live-messages) · [Errors](#errors-and-retries)
+[Installation](#installation) · [Quick mailboxes](#quick-mailboxes) · [Private inboxes](#private-inboxes) · [Personal mailboxes](#personal-mailboxes) · [Live messages](#live-messages) · [Errors](#errors-and-retries)
 
 ## Installation
 
@@ -25,18 +25,57 @@ Requires JDK 17 or later. Add the Maven Central dependency to your `pom.xml`:
 <dependency>
   <groupId>io.github.mailtd</groupId>
   <artifactId>mailtd-java</artifactId>
-  <version>3.0.0</version>
+  <version>3.1.0</version>
 </dependency>
 ```
 
 Or with Gradle:
 
 ```kotlin
-implementation("io.github.mailtd:mailtd-java:3.0.0")
+implementation("io.github.mailtd:mailtd-java:3.1.0")
 ```
 
-In your personal workspace, create an [API token](https://mail.td/pro/tokens) with `personal_full` access to run both examples.
-The examples use the live API by default. In Bash, enter the token without saving it in shell history.
+## Quick mailboxes
+
+The generated password is six characters long and includes uppercase letters, lowercase letters and digits.
+
+`quick()` generates a random address and password on the default system domain, or the first
+available system domain. A guest client solves proof of work automatically. The examples use
+the live API by default.
+
+```java
+import io.github.mailtd.MailTd;
+
+public class QuickMailboxApp {
+    public static void main(String[] args) throws Exception {
+        var mailbox = MailTd.guest().quick();
+        System.out.println(mailbox.address());
+        var reader = new MailTd(mailbox.token());
+        var page = reader.mailboxes().listMessages(mailbox.id(), 1);
+        System.out.println(page.messages().size());
+    }
+}
+```
+
+Keep `mailbox.token()` and `mailbox.password()` secret. Save the address and password securely
+to reopen the mailbox later. The original client keeps its credentials.
+
+To create the mailbox with a personal [API token](https://mail.td/pro/tokens), replace the
+creation line with the following. The client uses the supplied token and never falls back to
+guest proof of work.
+
+```java
+var mailbox = new MailTd(System.getenv("MAILTD_TOKEN")).quick();
+```
+
+For a local server, use `MailTd.guest("http://127.0.0.1:8080")` or
+`MailTd.builder(token).baseUrl("http://127.0.0.1:8080").build()`. Use the same base URL
+when building the reader with `mailbox.token()`. The SDK appends `/api/v2` if needed.
+
+### Token setup
+
+For the authenticated examples below, create a personal token with `personal_full` access.
+In Bash, enter the token without saving it in shell history.
 
 ```bash
 read -r -s -p "Mail.td API token: " MAILTD_TOKEN
@@ -167,6 +206,7 @@ and deduplicate by message ID. Quota and permission errors require caller action
 
 | Entry point | Operations |
 | --- | --- |
+| `client.quick()` | Create a random mailbox and return its ID, address, token and password |
 | `client.mailboxes()` | Manage accounts and custom domains, read email, download attachments and mark messages as read |
 | `client.catchAll()` | Manage testing domains, list or inject messages, subscribe to SSE and run SMTP load tests |
 | `client.catchAll().message(domain, id)` | Read headers, links, text, HTML, SMTP logs, attachments or the original email |
@@ -193,8 +233,13 @@ Blocking HTTP operations also propagate `InterruptedException`.
 
 By default, the client retries read-only GET requests up to three times on HTTP 429 or 503.
 It honors `Retry-After` or `RateLimit-Reset` and returns the error immediately for delays over 30 seconds.
-Without a hint the delays start at 500 ms and double. The SDK never automatically retries writes,
-reads with `delete`, mailbox polling or SSE connections.
+Without a hint the delays start at 500 ms and double. These retries exclude writes,
+reads with `delete`, mailbox polling, SSE connections and all requests made by `quick()`.
+
+Guest creation accepts up to three explicit proof-of-work challenges. It waits at least
+one second before solving each new challenge. HTTP and network errors propagate immediately.
+`quick()` runs on the calling thread. In an asynchronous application, use a worker thread
+and interrupt it to cancel the operation.
 
 ```java
 var client = MailTd.builder(System.getenv("MAILTD_TOKEN"))

@@ -1,5 +1,6 @@
 package io.github.mailtd;
 
+import java.io.IOException;
 import java.net.URI;
 import java.time.Duration;
 import java.util.Objects;
@@ -23,6 +24,12 @@ public final class MailTd {
         this(builder(token));
     }
 
+    /** Create a client without an Authorization header. */
+    public static MailTd guest() { return new Builder().build(); }
+
+    /** Create a guest client using the same URL rules as {@link Builder#baseUrl(String)}. */
+    public static MailTd guest(String baseUrl) { return new Builder().baseUrl(baseUrl).build(); }
+
     private MailTd(Builder builder) {
         Transport api = new Transport(builder.baseUrl, builder.token, builder.timeout, builder.maxRetries);
         mailboxes = new Mailboxes(api);
@@ -30,6 +37,16 @@ public final class MailTd {
         webhooks = new Webhooks(api);
         tokens = new Tokens(api);
         workspace = new Workspace(api);
+    }
+
+    /** Create a random system mailbox. Guest clients solve proof of work on the calling thread. */
+    public QuickMailbox quick() throws IOException, InterruptedException {
+        return mailboxes.quick();
+    }
+
+    /** Keep the mailbox token and generated password private. */
+    public record QuickMailbox(String id, String address, String token, String password) {
+        @Override public String toString() { return "QuickMailbox[id=" + id + "]"; }
     }
 
     public Mailboxes mailboxes() { return mailboxes; }
@@ -40,14 +57,20 @@ public final class MailTd {
 
     public static Builder builder(String token) { return new Builder(token); }
 
+    static boolean validToken(String token) {
+        return token != null && !token.isBlank() && token.chars().noneMatch(Character::isWhitespace);
+    }
+
     public static final class Builder {
         private final String token;
         private URI baseUrl = URI.create(API_URL);
         private Duration timeout = Duration.ofSeconds(30);
         private int maxRetries = 3;
 
+        private Builder() { token = null; }
+
         private Builder(String token) {
-            if (token == null || token.isBlank() || token.chars().anyMatch(Character::isWhitespace)) {
+            if (!validToken(token)) {
                 throw new IllegalArgumentException("Expected a nonempty token without the Bearer prefix");
             }
             this.token = token;

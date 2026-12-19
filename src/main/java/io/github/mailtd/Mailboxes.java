@@ -3,7 +3,9 @@ package io.github.mailtd;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.io.IOException;
+import java.security.SecureRandom;
 import java.time.Duration;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -16,6 +18,7 @@ import static io.github.mailtd.Transport.segment;
 
 /** Password-protected personal mailboxes. Use a personal token for account management. */
 public final class Mailboxes {
+    private static final SecureRandom RANDOM = new SecureRandom();
     private final Transport api;
 
     Mailboxes(Transport api) {
@@ -52,9 +55,16 @@ public final class Mailboxes {
     }
 
     public List<Domain> listSystemDomains() throws IOException, InterruptedException {
-        var rows = JSON.treeToValue(domainArray(api.get("/system-domains")), Domain[].class);
+        return listSystemDomains(true);
+    }
+
+    private List<Domain> listSystemDomains(boolean retry) throws IOException, InterruptedException {
+        var response = api.get("/system-domains", Map.of(), api.timeout, retry);
+        var rows = JSON.treeToValue(domainArray(response), Domain[].class);
         for (Domain row : rows) {
-            if (row.domain() == null || row.domain().isBlank()) throw new IOException("Missing system domain");
+            if (row == null || row.domain() == null || row.domain().isBlank()) {
+                throw new IOException("Missing system domain");
+            }
         }
         return List.of(rows);
     }
@@ -79,6 +89,46 @@ public final class Mailboxes {
         return List.copyOf(domains.values());
     }
 
+    MailTd.QuickMailbox quick() throws IOException, InterruptedException {
+        Domain selected = null;
+        for (Domain domain : listSystemDomains(false)) {
+            if (domain.custom() || (api.isGuest() && domain.proOnly())) continue;
+            if (selected == null || domain.isDefault()) selected = domain;
+            if (domain.isDefault()) break;
+        }
+        if (selected == null) throw new IOException("No available system domain");
+
+        String address = randomHex(10) + "@" + selected.domain().strip().toLowerCase(Locale.ROOT);
+        String password = quickPassword();
+        Account account = api.isGuest()
+                ? parseSession(ProofOfWork.create(api, address, password))
+                : create(address, password);
+        if (!address.equals(account.address())) throw new IOException("Unexpected mailbox address");
+        return new MailTd.QuickMailbox(account.id(), account.address(), account.token(), password);
+    }
+
+    private static String quickPassword() {
+        String alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+        char[] chars = new char[6];
+        while (true) {
+            for (int i = 0; i < chars.length; i++) {
+                chars[i] = alphabet.charAt(RANDOM.nextInt(alphabet.length()));
+            }
+            String password = new String(chars);
+            if (password.chars().anyMatch(Character::isUpperCase)
+                    && password.chars().anyMatch(Character::isLowerCase)
+                    && password.chars().anyMatch(Character::isDigit)) {
+                return password;
+            }
+        }
+    }
+
+    private static String randomHex(int bytes) {
+        byte[] value = new byte[bytes];
+        RANDOM.nextBytes(value);
+        return HexFormat.of().formatHex(value);
+    }
+
     public Account create(String address, String password) throws IOException, InterruptedException {
         return session("/accounts", Map.of("address", address, "password", password));
     }
@@ -94,12 +144,18 @@ public final class Mailboxes {
     }
 
     private Account session(String path, Map<String, String> body) throws IOException, InterruptedException {
-        var account = JSON.treeToValue(api.write("POST", path, body), Account.class);
-        if (account == null || account.address() == null || account.address().isBlank()
-                || account.token() == null || account.token().isBlank()) {
+        return parseSession(api.write("POST", path, body));
+    }
+
+    private static Account parseSession(JsonNode body) throws IOException {
+        if ("retry".equals(body.path("status").textValue())) throw new IOException("Unexpected mailbox challenge");
+        String id = body.path("id").textValue();
+        String address = body.path("address").textValue();
+        if (id == null || id.isBlank() || address == null || address.isBlank()
+                || !MailTd.validToken(body.path("token").textValue())) {
             throw new IOException("Incomplete mailbox session");
         }
-        return account;
+        return JSON.treeToValue(body, Account.class);
     }
 
     public Account get(String accountId) throws IOException, InterruptedException {

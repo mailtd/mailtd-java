@@ -4,7 +4,7 @@
   <modelVersion>4.0.0</modelVersion>
   <groupId>io.github.mailtd</groupId>
   <artifactId>mailtd-java</artifactId>
-  <version>3.0.0</version>
+  <version>3.1.0</version>
   <name>Mail.td Java SDK</name>
   <description>Java client for Mail.td mailboxes and private email testing over HTTP API v2.</description>
   <url>https://mail.td/api</url>

@@ -46,8 +46,10 @@ final class Transport {
         this.maxRetries = maxRetries;
     }
 
+    boolean isGuest() { return token == null; }
+
     boolean hasPersonalCredential() {
-        return token.startsWith("td_") || token.startsWith("tm_pro_");
+        return !isGuest() && (token.startsWith("td_") || token.startsWith("tm_pro_"));
     }
 
     static String segment(String value) {
@@ -64,9 +66,10 @@ final class Transport {
     private HttpRequest.Builder request(String path, Map<String, ?> query, String accept, Duration limit) {
         StringJoiner params = new StringJoiner("&", "?", "").setEmptyValue("");
         query.forEach((key, value) -> params.add(encode(key) + "=" + encode(value.toString())));
-        return HttpRequest.newBuilder(URI.create(base + path + params)).timeout(limit)
-                .header("User-Agent", MailTd.USER_AGENT)
-                .header("Authorization", "Bearer " + token).header("Accept", accept);
+        var builder = HttpRequest.newBuilder(URI.create(base + path + params)).timeout(limit)
+                .header("User-Agent", MailTd.USER_AGENT).header("Accept", accept);
+        if (!isGuest()) builder.header("Authorization", "Bearer " + token);
+        return builder;
     }
 
     JsonNode get(String path) throws IOException, InterruptedException {
@@ -93,6 +96,11 @@ final class Transport {
 
     JsonNode write(String method, String path, Map<String, ?> query, Object body)
             throws IOException, InterruptedException {
+        return decode(writeResponse(method, path, query, body));
+    }
+
+    HttpResponse<byte[]> writeResponse(String method, String path, Map<String, ?> query, Object body)
+            throws IOException, InterruptedException {
         var builder = request(path, query, "application/json", timeout);
         var publisher = HttpRequest.BodyPublishers.noBody();
         if (body != null) {
@@ -100,14 +108,14 @@ final class Transport {
             builder.header("Content-Type", raw ? "message/rfc822" : "application/json");
             publisher = HttpRequest.BodyPublishers.ofByteArray(raw ? (byte[]) body : JSON.writeValueAsBytes(body));
         }
-        return decode(send(builder.method(method, publisher).build(), false));
+        return send(builder.method(method, publisher).build(), false);
     }
 
     byte[] bytes(String path, String accept) throws IOException, InterruptedException {
         return send(request(path, Map.of(), accept, timeout).GET().build(), true).body();
     }
 
-    private static JsonNode decode(HttpResponse<byte[]> response) throws IOException {
+    static JsonNode decode(HttpResponse<byte[]> response) throws IOException {
         if (response.statusCode() == 204 || response.body().length == 0) return MissingNode.getInstance();
         return JSON.readTree(response.body());
     }
@@ -115,6 +123,7 @@ final class Transport {
     private HttpResponse<byte[]> send(HttpRequest req, boolean retry) throws IOException, InterruptedException {
         long millis = Math.max(1, req.timeout().orElseThrow().toMillis());
         for (int attempt = 0; ; attempt++) {
+            if (Thread.interrupted()) throw new InterruptedException();
             // Cover the body transfer as well as the response headers on JDK 17.
             var future = HTTP.sendAsync(req, HttpResponse.BodyHandlers.ofByteArray());
             HttpResponse<byte[]> response;
