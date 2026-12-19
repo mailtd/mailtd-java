@@ -5,6 +5,7 @@
 </p>
 
 <p align="center">
+  <a href="https://central.sonatype.com/artifact/io.github.mailtd/mailtd-java"><img src="https://img.shields.io/maven-central/v/io.github.mailtd/mailtd-java" alt="Maven Central Version"></a>
   <img src="https://img.shields.io/badge/Java-17%2B-007396" alt="Java 17+">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-4C9A2A" alt="MIT License"></a>
 </p>
